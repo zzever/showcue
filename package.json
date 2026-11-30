@@ -1,7 +1,7 @@
 {
   "name": "showcue",
   "productName": "ShowCue",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "ShowCue — sistema de cues para shows en vivo (audio, video, grupos, fades y control de salida)",
   "main": "./out/main/index.js",
   "author": "zzever",

@@ -15,6 +15,11 @@ aparte.
 - **Audio** con Web Audio: volumen, paneo, fade in/out, loop, dispositivo de salida elegible.
 - **Vídeo e imagen** en ventanas de salida por pantalla, con recorte, ajuste y varias capas
   simultáneas (una salida puede mostrar varios cues a la vez).
+- **Vista previa** con el mismo encuadre que la salida: zoom con la rueda o el cursor sobre la
+  imagen, plantillas para pasar contenido vertical de móvil a una pantalla horizontal y mapeo
+  por esquinas con imagen recordada y malla de ajuste.
+- **Valores exactos**: los ajustes de imagen, audio, DMX y master aceptan un número escrito
+  además de la barra deslizadora.
 - **Grupos**: disparar, pausar o parar varios cues juntos.
 - **Pausa / reanudar** de todo el show y **pánico** para cortar la salida.
 - **DMX sobre Art-Net** (universos 0-based) con cue de tipo DMX, importación de perfiles
