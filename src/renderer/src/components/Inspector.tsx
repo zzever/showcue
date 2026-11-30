@@ -7,6 +7,7 @@ import type {
   DisplayInfo,
   FixtureProfile,
   GroupMember,
+  PatchFixture,
   VideoCue
 } from '@shared/types'
 import { api } from '../lib/bridge'
@@ -24,9 +25,11 @@ import {
 } from '../lib/format'
 import { mediaUrl, probeDuration } from '../lib/media'
 import { cueTypeLabel, NEUTRAL_FRAME } from '../lib/cues'
+import { defaultCorners } from '../lib/geometry'
 import { addTag, allTags, tagColor } from '../lib/tags'
 import Waveform from './Waveform'
 import CuePreview from './CuePreview'
+import NumberSlider from './NumberSlider'
 
 function Field({
   label,
@@ -143,19 +146,14 @@ function VolumeControl({
   return (
     <div className="field wide">
       <span className="field-label">{label}</span>
-      <div className="slider-row">
-        <input
-          type="range"
-          className="slider"
-          min={0}
-          max={100}
-          step={1}
-          value={Math.round(value * 100)}
-          onChange={(event) => onChange(Number(event.target.value) / 100)}
-        />
-        <span className="mono slider-value">{formatPercent(value)}</span>
-        <span className="mono slider-db">{formatGainDb(value)}</span>
-      </div>
+      <NumberSlider
+        value={Math.round(value * 100)}
+        min={0}
+        max={100}
+        onChange={(next) => onChange(next / 100)}
+        suffix={formatGainDb(value)}
+        title="Arrastra o escribe un porcentaje exacto"
+      />
     </div>
   )
 }
@@ -174,21 +172,16 @@ function EqBand({
   return (
     <div className="field">
       <span className="field-label">{label}</span>
-      <div className="slider-row">
-        <input
-          type="range"
-          className="slider"
-          min={-12}
-          max={12}
-          step={0.5}
-          value={value}
-          onChange={(event) => onChange(Number(event.target.value))}
-        />
-        <span className="mono slider-db">
-          {value > 0 ? '+' : ''}
-          {value.toFixed(1)} dB
-        </span>
-      </div>
+      <NumberSlider
+        value={value}
+        min={-12}
+        max={12}
+        step={0.5}
+        digits={1}
+        suffix="dB"
+        onChange={onChange}
+        title="Arrastra o escribe una ganancia exacta"
+      />
       {hint && <span className="field-hint">{hint}</span>}
     </div>
   )
@@ -659,6 +652,86 @@ export default function Inspector(): JSX.Element {
     cue.type === 'dmx' && dmxFixture
       ? dmxFixture.modes.find((mode) => mode.name === cue.fixtureMode) ?? dmxFixture.modes[0]
       : undefined
+  const dmxPatchIds = cue.type === 'dmx' ? cue.patchIds ?? [] : []
+  // Proporción real del lienzo de salida (pantalla elegida o principal).
+  const cueDisplayId = cue.type === 'video' ? cue.displayId ?? '' : ''
+  const stageDisplay =
+    displays.find((item) => item.id === cueDisplayId) ?? displays.find((item) => item.primary)
+  const stageAspect =
+    stageDisplay && stageDisplay.width > 0 && stageDisplay.height > 0
+      ? stageDisplay.width / stageDisplay.height
+      : 16 / 9
+
+  /** Suma o quita un fixture del patch dentro del mismo cue DMX. */
+  const togglePatchFixture = (entry: PatchFixture): void => {
+    if (cue.type !== 'dmx') return
+    const ids = cue.patchIds ?? []
+    if (ids.includes(entry.id)) {
+      const nextIds = ids.filter((value) => value !== entry.id)
+      const legacy = !cue.channels.some((item) => item.patchId)
+      const start = Math.max(1, Math.round(entry.startAddress))
+      const end = start + Math.max(1, entry.channelCount) - 1
+      update(cue.id, {
+        patchIds: nextIds,
+        patchId: nextIds[0] ?? '',
+        channels: cue.channels.filter((item) =>
+          item.patchId === entry.id
+            ? false
+            : legacy && item.channel >= start && item.channel <= end
+              ? false
+              : true
+        )
+      })
+      return
+    }
+    const mode = fixtures
+      .find((item) => item.id === entry.fixtureId)
+      ?.modes.find((item) => item.name === entry.fixtureMode)
+    if (!mode) {
+      toast('Ese fixture no tiene perfil en la librería; impórtalo primero', 'info')
+      return
+    }
+    if (cue.channels.some((item) => item.patchId) && cue.universe !== entry.universe) {
+      toast('Los fixtures agrupados deben estar en el mismo universo', 'info')
+      return
+    }
+    const start = Math.max(1, Math.min(512, Math.round(entry.startAddress)))
+    const used = new Set(cue.channels.map((item) => item.channel))
+    let overlap = 0
+    const added = mode.channels
+      .map((channel) => ({
+        channel: start + channel.offset - 1,
+        value: 0,
+        name: channel.name,
+        patchId: entry.id
+      }))
+      .filter((channel) => {
+        if (channel.channel < 1 || channel.channel > 512) return false
+        if (used.has(channel.channel)) {
+          overlap += 1
+          return false
+        }
+        return true
+      })
+    if (overlap > 0) toast(`${overlap} canal(es) ya existían y se han respetado`, 'info')
+    // Cues antiguos sin marcas: atribuye sus canales al primer fixture del patch.
+    const legacy = !cue.channels.some((item) => item.patchId)
+    const first = ids.length === 1 ? patchList.find((item) => item.id === ids[0]) : undefined
+    const tagged = legacy && first
+      ? cue.channels.map((item) =>
+          item.channel >= first.startAddress &&
+          item.channel < first.startAddress + Math.max(1, first.channelCount)
+            ? { ...item, patchId: first.id }
+            : item
+        )
+      : cue.channels
+    update(cue.id, {
+      patchIds: [...ids, entry.id],
+      patchId: ids[0] ?? entry.id,
+      universe: cue.channels.length === 0 ? entry.universe : cue.universe,
+      channels: [...tagged, ...added]
+    })
+  }
 
   return (
     <aside className="inspector">
@@ -777,14 +850,12 @@ export default function Inspector(): JSX.Element {
               </Field>
               <div className="field-row">
                 <Field label="Panorama" hint={cue.pan === 0 ? 'Centro' : cue.pan < 0 ? 'Izquierda' : 'Derecha'}>
-                  <input
-                    type="range"
-                    className="slider"
+                  <NumberSlider
+                    value={Math.round(cue.pan * 100)}
                     min={-100}
                     max={100}
-                    step={1}
-                    value={Math.round(cue.pan * 100)}
-                    onChange={(event) => update(cue.id, { pan: Number(event.target.value) / 100 })}
+                    onChange={(value) => update(cue.id, { pan: value / 100 })}
+                    suffix="%"
                   />
                 </Field>
                 <Field label="Velocidad" hint="1.00 = normal">
@@ -859,7 +930,12 @@ export default function Inspector(): JSX.Element {
 
         {cue.type === 'video' && (
           <>
-            <CuePreview cue={cue} outputLabel={outputSummary(cue, displays) || 'Salida principal'} />
+            <CuePreview
+              cue={cue}
+              outputLabel={outputSummary(cue, displays) || 'Salida principal'}
+              stageAspect={stageAspect}
+              onChange={(patch) => updateCue(cue.id, patch as Record<string, unknown>)}
+            />
 
             <section className="insp-section">
               <h3>Media</h3>
@@ -949,17 +1025,13 @@ export default function Inspector(): JSX.Element {
                 </Field>
               </div>
               <Field label="Opacidad">
-                <div className="slider-row">
-                  <input
-                    type="range"
-                    className="slider"
-                    min={0}
-                    max={100}
-                    value={Math.round(cue.opacity * 100)}
-                    onChange={(event) => update(cue.id, { opacity: Number(event.target.value) / 100 })}
-                  />
-                  <span className="mono slider-value">{formatPercent(cue.opacity)}</span>
-                </div>
+                <NumberSlider
+                  value={Math.round(cue.opacity * 100)}
+                  min={0}
+                  max={100}
+                  onChange={(value) => update(cue.id, { opacity: value / 100 })}
+                  suffix="%"
+                />
               </Field>
               <div className="toggle-row">
                 <Toggle
@@ -985,61 +1057,48 @@ export default function Inspector(): JSX.Element {
                 </select>
               </Field>
               <Field label="Escala" hint="Amplía o reduce sobre ese encuadre">
-                <div className="slider-row">
-                  <input
-                    type="range"
-                    className="slider"
-                    min={10}
-                    max={400}
-                    step={1}
-                    value={Math.round((cue.scale || 1) * 100)}
-                    onChange={(event) =>
-                      update(cue.id, { scale: Number(event.target.value) / 100 })
-                    }
-                  />
-                  <span className="mono slider-value">{Math.round((cue.scale || 1) * 100)}%</span>
-                </div>
+                <NumberSlider
+                  value={Math.round((cue.scale || 1) * 100)}
+                  min={10}
+                  max={400}
+                  onChange={(value) => update(cue.id, { scale: value / 100 })}
+                  suffix="%"
+                />
               </Field>
               <div className="field-row">
-                <Field label="Desplazar X" hint="% del ancho">
-                  <input
-                    type="range"
-                    className="slider"
+                <Field label="Desplazar X" hint="% del ancho del medio">
+                  <NumberSlider
+                    value={Math.round(cue.offsetX ?? 0)}
                     min={-100}
                     max={100}
-                    step={1}
-                    value={Math.round(cue.offsetX ?? 0)}
-                    onChange={(event) => update(cue.id, { offsetX: Number(event.target.value) })}
+                    onChange={(value) => update(cue.id, { offsetX: value })}
+                    suffix="%"
                   />
                 </Field>
-                <Field label="Desplazar Y" hint="% del alto">
-                  <input
-                    type="range"
-                    className="slider"
+                <Field label="Desplazar Y" hint="% del alto del medio">
+                  <NumberSlider
+                    value={Math.round(cue.offsetY ?? 0)}
                     min={-100}
                     max={100}
-                    step={1}
-                    value={Math.round(cue.offsetY ?? 0)}
-                    onChange={(event) => update(cue.id, { offsetY: Number(event.target.value) })}
+                    onChange={(value) => update(cue.id, { offsetY: value })}
+                    suffix="%"
                   />
                 </Field>
               </div>
               <Field label="Rotación" hint="Grados, para proyectores montados en ángulo">
-                <div className="slider-row">
-                  <input
-                    type="range"
-                    className="slider"
-                    min={-180}
-                    max={180}
-                    step={1}
-                    value={Math.round(cue.rotation ?? 0)}
-                    onChange={(event) => update(cue.id, { rotation: Number(event.target.value) })}
-                  />
-                  <span className="mono slider-value">{Math.round(cue.rotation ?? 0)}°</span>
-                </div>
+                <NumberSlider
+                  value={Math.round(cue.rotation ?? 0)}
+                  min={-180}
+                  max={180}
+                  onChange={(value) => update(cue.id, { rotation: value })}
+                  suffix="°"
+                />
               </Field>
               <div className="field-row">
-                <Field label="Rejilla de ajuste" hint="Se superpone en la salida al ejecutar el cue">
+                <Field
+                  label="Malla de mapping"
+                  hint="Dibuja la malla y las esquinas guardadas en la salida al ejecutar el cue"
+                >
                   <Toggle
                     checked={cue.testPattern === true}
                     onChange={(testPattern) => update(cue.id, { testPattern })}
@@ -1053,6 +1112,31 @@ export default function Inspector(): JSX.Element {
                   >
                     Restablecer
                   </button>
+                </Field>
+              </div>
+              <div className="field-row">
+                <Field
+                  label="Deformación"
+                  hint="Se edita arrastrando las esquinas de la vista previa con «Mapear»; se guarda en el cue"
+                >
+                  <button
+                    className="btn small ghost"
+                    onClick={() => update(cue.id, { corners: defaultCorners() })}
+                  >
+                    Restablecer esquinas
+                  </button>
+                </Field>
+                <Field label="Imagen recordada" hint="Miniatura y encuadre guardados para comparar">
+                  {cue.reference ? (
+                    <button
+                      className="btn small ghost"
+                      onClick={() => update(cue.id, { reference: undefined })}
+                    >
+                      Olvidar imagen
+                    </button>
+                  ) : (
+                    <span className="field-hint">Usa «Recordar imagen» en la vista previa</span>
+                  )}
                 </Field>
               </div>
             </section>
@@ -1333,46 +1417,41 @@ export default function Inspector(): JSX.Element {
                 <NumberField value={cue.fade} onChange={(fade) => update(cue.id, { fade })} />
               </Field>
             </div>
-            <Field label="Desde patch" hint="Carga universo y canales del fixture del patch">
-              <select
-                className="input select"
-                value={cue.patchId ?? ''}
-                onChange={(event) => {
-                  const entry = patchList.find((item) => item.id === event.target.value)
-                  if (!entry) {
-                    update(cue.id, { patchId: '' })
-                    return
-                  }
-                  const mode = fixtures
-                    .find((item) => item.id === entry.fixtureId)
-                    ?.modes.find((item) => item.name === entry.fixtureMode)
-                  const start = Math.max(1, Math.min(512, entry.startAddress))
-                  update(cue.id, {
-                    patchId: entry.id,
-                    universe: entry.universe,
-                    fixtureId: entry.fixtureId,
-                    fixtureMode: entry.fixtureMode,
-                    startAddress: start,
-                    channels: (mode?.channels ?? [])
-                      .map((channel) => ({
-                        channel: start + channel.offset - 1,
-                        value: 0,
-                        name: channel.name
-                      }))
-                      .filter((channel) => channel.channel >= 1 && channel.channel <= 512)
-                  })
-                }}
-              >
-                <option value="">— sin patch —</option>
-                {patchList.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.label} · U{entry.universe} @{entry.startAddress}
-                  </option>
-                ))}
-              </select>
+            <Field
+              label="Fixtures del patch"
+              hint="Marca varios para sumarlos en el mismo cue: sus canales se agrupan y se mueven en un solo GO"
+            >
+              <div className="patch-multi">
+                {patchList.length === 0 && (
+                  <span className="field-hint">
+                    No hay fixtures en el patch del proyecto. Ábrelo con el botón «Patch».
+                  </span>
+                )}
+                {patchList.map((entry) => {
+                  const on = dmxPatchIds.includes(entry.id)
+                  return (
+                    <label className={`patch-pick ${on ? 'on' : ''}`} key={entry.id}>
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        onChange={() => togglePatchFixture(entry)}
+                      />
+                      <span className="patch-pick-name">{entry.label}</span>
+                      <span className="mono patch-pick-addr">
+                        U{entry.universe} @{entry.startAddress}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+              {dmxPatchIds.length > 1 && (
+                <span className="field-hint">
+                  {dmxPatchIds.length} fixtures agrupados en este cue.
+                </span>
+              )}
             </Field>
             <div className="field wide">
-              <span className="field-label">Fixture</span>
+              <span className="field-label">Fixture manual</span>
               <div className="device-row">
                 <select
                   className="input select"
@@ -1397,7 +1476,8 @@ export default function Inspector(): JSX.Element {
                 </button>
               </div>
               <span className="field-hint">
-                Añade perfiles .gdtf o librerías .json a la librería del equipo.
+                Solo para cues con canales a mano: al colocar sus canales se desagrupa el patch.
+                Importa perfiles .gdtf o .json a la librería del equipo.
               </span>
             </div>
             {dmxFixture && (
@@ -1438,6 +1518,8 @@ export default function Inspector(): JSX.Element {
                           name: channel.name
                         }))
                         .filter((channel) => channel.channel >= 1 && channel.channel <= 512),
+                      patchIds: [],
+                      patchId: '',
                       fixtureMode: dmxMode.name,
                       startAddress: start
                     })

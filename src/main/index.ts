@@ -546,20 +546,26 @@ function kindFor(path: string): MediaFile['kind'] | null {
   return null
 }
 
+/** Cabeceras CORS: permiten capturar fotogramas para la imagen recordada. */
+const FILE_CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges'
+} as const
+
 /** Sirve archivos locales con soporte de Range (necesario para video y seek). */
 function registerFileProtocol(): void {
   protocol.handle('cuefile', async (request) => {
     const url = new URL(request.url)
     const path = url.searchParams.get('p')
-    if (!path) return new Response('Solicitud inválida', { status: 400 })
+    if (!path) return new Response('Solicitud inválida', { status: 400, headers: FILE_CORS })
 
     let size = 0
     try {
       const stat = await fsp.stat(path)
-      if (!stat.isFile()) return new Response('No es un archivo', { status: 400 })
+      if (!stat.isFile()) return new Response('No es un archivo', { status: 400, headers: FILE_CORS })
       size = stat.size
     } catch {
-      return new Response('Archivo no encontrado', { status: 404 })
+      return new Response('Archivo no encontrado', { status: 404, headers: FILE_CORS })
     }
 
     const type = mimeFor(path)
@@ -572,13 +578,14 @@ function registerFileProtocol(): void {
         if (start >= size || start > end) {
           return new Response(null, {
             status: 416,
-            headers: { 'Content-Range': `bytes */${size}` }
+            headers: { ...FILE_CORS, 'Content-Range': `bytes */${size}` }
           })
         }
         const stream = createReadStream(path, { start, end })
         return new Response(Readable.toWeb(stream) as ReadableStream, {
           status: 206,
           headers: {
+            ...FILE_CORS,
             'Content-Type': type,
             'Content-Length': String(end - start + 1),
             'Content-Range': `bytes ${start}-${end}/${size}`,
@@ -593,6 +600,7 @@ function registerFileProtocol(): void {
     return new Response(Readable.toWeb(stream) as ReadableStream, {
       status: 200,
       headers: {
+        ...FILE_CORS,
         'Content-Type': type,
         'Content-Length': String(size),
         'Accept-Ranges': 'bytes',
@@ -674,8 +682,8 @@ function createOutputWindow(displayId: string): BrowserWindow {
   const key = outputKey(displayId)
   const existing = outputWindows.get(key)
   if (existing && !existing.isDestroyed()) {
-    existing.show()
-    existing.focus()
+    existing.showInactive()
+    restoreMainFocus()
     return existing
   }
 
@@ -685,6 +693,9 @@ function createOutputWindow(displayId: string): BrowserWindow {
     minWidth: 320,
     minHeight: 240,
     show: false,
+    // La salida es una superficie de proyección: nunca debe quitarle el foco a
+    // la ventana principal, o los atajos (GO, flechas, pánico) dejan de llegar.
+    focusable: false,
     backgroundColor: '#000000',
     title: 'ShowCue — Salida',
     autoHideMenuBar: true,
@@ -697,7 +708,10 @@ function createOutputWindow(displayId: string): BrowserWindow {
   })
 
   outputWindows.set(key, win)
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => {
+    win.showInactive()
+    restoreMainFocus()
+  })
   win.webContents.on('did-finish-load', () => {
     for (const layer of outputLayers.values()) {
       if (outputKey(layer.payload.displayId) === key) win.webContents.send('output:event', layer)
@@ -741,6 +755,15 @@ function sendToOutput(ev: OutputEvent): void {
   const wc = win.webContents
   if (wc.isLoading()) wc.once('did-finish-load', () => wc.send('output:event', ev))
   else wc.send('output:event', ev)
+}
+
+/** Devuelve el foco del teclado a la ventana principal si lo tenía una salida. */
+function restoreMainFocus(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const focused = BrowserWindow.getFocusedWindow()
+  // No robamos el foco si el usuario está en otra aplicación.
+  if (focused && focused !== mainWindow && ![...outputWindows.values()].includes(focused)) return
+  mainWindow.focus()
 }
 
 function focusedOutputWindow(): BrowserWindow | null {
@@ -1055,6 +1078,19 @@ function registerIpc(): void {
 
   ipcMain.handle('output:ensure', async (_e, displayId?: string) => {
     createOutputWindow(displayId ?? '')
+  })
+
+  /** Rejilla de ajuste en todas las salidas abiertas (atajo G de la principal). */
+  ipcMain.handle('output:toggle-pattern', async (): Promise<boolean> => {
+    let on = false
+    for (const [key, win] of outputWindows) {
+      if (win.isDestroyed()) continue
+      const next = !(outputPatterns.get(key) ?? false)
+      outputPatterns.set(key, next)
+      win.webContents.send('output:event', { type: 'pattern', displayId: key, on: next })
+      on = next
+    }
+    return on
   })
 
   ipcMain.handle('output:event', async (_e, ev: OutputEvent) => {

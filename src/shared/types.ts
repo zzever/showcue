@@ -45,6 +45,25 @@ export interface CueBase {
 /** Cómo encaja la imagen en la superficie de proyección. */
 export type FitMode = 'contain' | 'cover' | 'stretch' | 'none'
 
+/** Punto normalizado (0..1) dentro del rectángulo del medio. */
+export interface MapPoint {
+  x: number
+  y: number
+}
+
+/** Encuadre recordado: imagen y mapeo guardados para comparar/alinear después. */
+export interface VideoReference {
+  /** Miniatura JPEG en data URL. */
+  url: string
+  /** Esquinas del medio en el momento de recordar (TL, TR, BR, BL). */
+  corners: MapPoint[]
+  fit: FitMode
+  scale: number
+  offsetX: number
+  offsetY: number
+  rotation: number
+}
+
 /** Ecualización básica por cue: tres bandas y filtro de graves. */
 export interface AudioEq {
   /** Ganancia de graves en dB (-12..12). */
@@ -127,6 +146,10 @@ export interface VideoCue extends CueBase {
   rotation: number
   /** Convertir la salida en una rejilla de ajuste para alinear el proyector. */
   testPattern: boolean
+  /** Esquinas del medio para mapeo de superficie (TL, TR, BR, BL), 0..1. */
+  corners: MapPoint[]
+  /** Encuadre recordado (imagen + mapeo) para ajustar el mapping. */
+  reference?: VideoReference
 }
 
 export interface GroupMember {
@@ -181,6 +204,8 @@ export interface DmxChannel {
   value: number
   /** Etiqueta del canal (del fixture importado). */
   name?: string
+  /** Id del fixture del patch del que proviene este canal (si aplica). */
+  patchId?: string
 }
 
 export interface DmxCue extends CueBase {
@@ -190,8 +215,10 @@ export interface DmxCue extends CueBase {
   channels: DmxChannel[]
   /** Segundos que tarda en alcanzar los valores (0 = cambio inmediato). */
   fade: number
-  /** Entrada del patch del proyecto que define este cue. */
+  /** Entrada del patch del proyecto que define este cue (compatibilidad). */
   patchId?: string
+  /** Entradas del patch del proyecto agrupadas en este cue. */
+  patchIds?: string[]
   /** Perfil de fixture aplicado (librería DMX/GDTF). */
   fixtureId?: string
   fixtureMode?: string
@@ -391,6 +418,8 @@ export interface OutputPayload {
   offsetY: number
   rotation: number
   testPattern: boolean
+  /** Esquinas del mapeo de superficie (TL, TR, BR, BL), 0..1. */
+  corners?: MapPoint[]
 }
 
 export type OutputEvent =
@@ -417,6 +446,8 @@ export interface ShowCueApi {
   listDisplays(): Promise<DisplayInfo[]>
   /** Abre (o enfoca) la ventana de salida de una pantalla concreta. */
   ensureOutput(displayId?: string): Promise<void>
+  /** Rejilla de ajuste en las salidas abiertas; devuelve el estado resultante. */
+  toggleOutputPattern(): Promise<boolean>
   /** Importa perfiles .gdtf o librerías .json y devuelve la librería completa. */
   importFixtures(): Promise<FixtureProfile[]>
   listFixtures(): Promise<FixtureProfile[]>

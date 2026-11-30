@@ -416,6 +416,19 @@ export default function App(): JSX.Element {
       // Atajos de disparo por cue (teclado).
       if (handleHotkey(event)) return
 
+      // Rejilla de ajuste en las salidas. La ventana de salida no recibe teclas
+      // (no tiene foco), así que el atajo vive aquí.
+      if (
+        event.key.toLowerCase() === 'g' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey
+      ) {
+        event.preventDefault()
+        void api.toggleOutputPattern()
+        return
+      }
+
       // Pausa/reanudación del cue en ejecución.
       if (event.key.toLowerCase() === 'p' && !event.ctrlKey && !event.metaKey && !event.altKey) {
         const running = Object.keys(runs)

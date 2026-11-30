@@ -166,16 +166,19 @@ export default function DmxPanel({
               onChange={(event) => setUniverse(Math.max(0, toNumber(event.target.value, 0)))}
             />
           </label>
-          <label className="patch-mini">
+          <label className="patch-mini" title="Los 16 faders ocupan 16 canales seguidos: 497 + 16 = 512">
             Primer canal
             <input
               className="input mono"
               inputMode="numeric"
               value={firstChannel}
               onChange={(event) =>
-                setFirstChannel(Math.max(1, Math.min(512, toNumber(event.target.value, 1))))
+                setFirstChannel(Math.max(1, Math.min(497, toNumber(event.target.value, 1))))
               }
             />
+            <span className="mono">
+              {firstChannel}–{firstChannel + MANUAL_CHANNELS - 1}
+            </span>
           </label>
           <button className="btn small" onClick={loadIncoming} disabled={!live}>
             Copiar entrada
@@ -208,7 +211,18 @@ export default function DmxPanel({
                         onChange={(event) => setLevel(cue.id, Number(event.target.value))}
                         aria-label={`Nivel de ${cue.name}`}
                       />
-                      <span className="mono fader-value">{levels[cue.id] ?? 0}</span>
+                      <input
+                        className="input mono fader-input"
+                        inputMode="numeric"
+                        aria-label={`Valor de ${cue.name}`}
+                        value={levels[cue.id] ?? 0}
+                        onChange={(event) =>
+                          setLevel(
+                            cue.id,
+                            Math.max(0, Math.min(255, Math.round(Number(event.target.value) || 0)))
+                          )
+                        }
+                      />
                       <button
                         className="btn tiny ghost"
                         onClick={() => setLevel(cue.id, 255)}
@@ -242,7 +256,17 @@ export default function DmxPanel({
                       value={value}
                       onChange={(event) => setChannel(index, Number(event.target.value))}
                     />
-                    <span className="mono fader-value">{value}</span>
+                    <input
+                      className="input mono fader-input"
+                      inputMode="numeric"
+                      value={value}
+                      onChange={(event) =>
+                        setChannel(
+                          index,
+                          Math.max(0, Math.min(255, Math.round(Number(event.target.value) || 0)))
+                        )
+                      }
+                    />
                     <button
                       className="btn tiny ghost"
                       onClick={() => setChannel(index, 0)}

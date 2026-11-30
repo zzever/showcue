@@ -213,7 +213,29 @@ export default function SettingsDialog(): JSX.Element {
                         })
                       }
                     />
-                    <span className="mono slider-value">{Math.round(group.level * 100)}%</span>
+                    <input
+                      className="input mono slider-input"
+                      inputMode="numeric"
+                      aria-label={`Nivel de ${group.name}`}
+                      value={Math.round(group.level * 100)}
+                      onChange={(event) =>
+                        update({
+                          speakerGroups: (settings.speakerGroups ?? []).map((item) =>
+                            item.id === group.id
+                              ? {
+                                  ...item,
+                                  level:
+                                    Math.max(
+                                      0,
+                                      Math.min(100, Math.round(Number(event.target.value) || 0))
+                                    ) / 100
+                                }
+                              : item
+                          )
+                        })
+                      }
+                    />
+                    <span className="mono slider-value">%</span>
                   </div>
                   <button
                     className="btn tiny ghost"

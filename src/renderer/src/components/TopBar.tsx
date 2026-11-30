@@ -226,7 +226,20 @@ export default function TopBar({
         <div className="master">
           <div className="master-head">
             <span>Master</span>
-            <span className="mono">{formatPercent(masterVolume)}</span>
+            <span className="master-number">
+              <input
+                className="input mono master-input"
+                inputMode="numeric"
+                aria-label="Volumen maestro en porcentaje"
+                value={Math.round(masterVolume * 100)}
+                onChange={(event) =>
+                  setMasterVolume(
+                    Math.max(0, Math.min(100, Math.round(Number(event.target.value) || 0))) / 100
+                  )
+                }
+              />
+              <span className="mono">%</span>
+            </span>
           </div>
           <input
             className="slider"

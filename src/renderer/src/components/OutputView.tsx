@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import type { OutputPayload } from '@shared/types'
 import { api } from '../lib/bridge'
 import { clamp } from '../lib/format'
+import {
+  cornersToSurface,
+  fitRect,
+  normalizeCorners,
+  quadMesh,
+  quadTransform
+} from '../lib/geometry'
 
 interface Layer {
   /** cueId, usado por pause/resume/clear. */
@@ -16,14 +23,18 @@ interface Layer {
 /** Cámara en directo: la ventana de salida abre el dispositivo y lo muestra. */
 function CameraFeed({
   payload,
-  onRegister
+  onRegister,
+  onSize
 }: {
   payload: OutputPayload
   onRegister: (element: HTMLVideoElement | null) => void
+  onSize: (width: number, height: number) => void
 }): JSX.Element {
   const ref = useRef<HTMLVideoElement | null>(null)
   const register = useRef(onRegister)
   register.current = onRegister
+  const size = useRef(onSize)
+  size.current = onSize
 
   useEffect(() => {
     let stream: MediaStream | null = null
@@ -62,26 +73,50 @@ function CameraFeed({
       className="output-media"
       playsInline
       muted
-      style={{ objectFit: fitCss(payload.fit) }}
+      onLoadedMetadata={(event) =>
+        size.current(event.currentTarget.videoWidth, event.currentTarget.videoHeight)
+      }
     />
   )
-}
-
-/** Equivalencia entre el ajuste del cue y el object-fit del navegador. */
-function fitCss(fit: OutputPayload['fit']): 'contain' | 'cover' | 'fill' | 'none' {
-  if (fit === 'stretch') return 'fill'
-  if (fit === 'none') return 'none'
-  return fit === 'cover' ? 'cover' : 'contain'
 }
 
 export default function OutputView(): JSX.Element {
   const [layers, setLayers] = useState<Layer[]>([])
   /** Rejilla de ajuste para alinear el proyector sobre la superficie. */
   const [grid, setGrid] = useState(false)
+  /** Tamaño real del lienzo de salida, en píxeles. */
+  const [stage, setStage] = useState({ w: 0, h: 0 })
+  /** Tamaño nativo del medio de cada capa. */
+  const [mediaSizes, setMediaSizes] = useState<Record<string, { w: number; h: number }>>({})
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const sequence = useRef(0)
   const fadeTimers = useRef(new Map<string, number>())
   const activeTokens = useRef(new Map<string, number>())
   const videoRefs = useRef(new Map<string, HTMLVideoElement>())
+
+  useEffect(() => {
+    const element = rootRef.current
+    if (!element) return
+    const measure = (): void => {
+      const rect = element.getBoundingClientRect()
+      setStage((prev) =>
+        Math.abs(prev.w - rect.width) < 0.5 && Math.abs(prev.h - rect.height) < 0.5
+          ? prev
+          : { w: rect.width, h: rect.height }
+      )
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  const rememberSize = (id: string, width: number, height: number): void => {
+    if (width <= 0 || height <= 0) return
+    setMediaSizes((prev) =>
+      prev[id]?.w === width && prev[id]?.h === height ? prev : { ...prev, [id]: { w: width, h: height } }
+    )
+  }
 
   useEffect(() => {
     return api.onOutput((event) => {
@@ -173,67 +208,107 @@ export default function OutputView(): JSX.Element {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  const mappedLayers = layers.filter((layer) => layer.payload.testPattern)
+  const measureFor = (layer: Layer): { w: number; h: number } =>
+    mediaSizes[layer.id] ?? { w: 16, h: 9 }
+
   return (
-    <div className="output" onDoubleClick={() => void api.toggleOutputFullscreen()}>
+    <div ref={rootRef} className="output" onDoubleClick={() => void api.toggleOutputFullscreen()}>
       <div className="output-stage">
-        {layers.map((layer) => (
-          <div
-            key={layer.token}
-            className="output-layer"
-            style={{
-              opacity: layer.visible ? clamp(layer.payload.opacity, 0, 1) : 0,
-              transition: `opacity ${layer.fade}s ease`,
-              transform: `translate(${layer.payload.offsetX ?? 0}%, ${layer.payload.offsetY ?? 0}%) scale(${layer.payload.scale > 0 ? layer.payload.scale : 1}) rotate(${layer.payload.rotation ?? 0}deg)`
-            }}
-          >
-            {layer.payload.kind === 'camera' ? (
-              <CameraFeed
-                payload={layer.payload}
-                onRegister={(element) => {
-                  if (element) videoRefs.current.set(layer.id, element)
-                  else videoRefs.current.delete(layer.id)
-                }}
-              />
-            ) : layer.payload.kind === 'video' ? (
-              <video
-                ref={(element) => {
-                  if (element) videoRefs.current.set(layer.id, element)
-                  else videoRefs.current.delete(layer.id)
-                }}
-                className="output-media"
-                src={layer.payload.url}
-                autoPlay
-                playsInline
-                style={{ objectFit: fitCss(layer.payload.fit) }}
-                onLoadedMetadata={(event) => applySegment(event.currentTarget, layer.payload)}
-                onTimeUpdate={(event) => {
-                  const video = event.currentTarget
-                  const { startTime, endTime, loop } = layer.payload
-                  if (endTime > startTime && video.currentTime >= endTime - 0.02) {
-                    if (loop) video.currentTime = startTime
-                    else video.pause()
-                  }
-                }}
-                onEnded={(event) => {
-                  if (layer.payload.loop) {
-                    event.currentTarget.currentTime = layer.payload.startTime
-                    void event.currentTarget.play().catch(() => undefined)
-                  }
-                }}
-              />
-            ) : (
-              <img
-                className="output-media"
-                src={layer.payload.url}
-                alt=""
-                style={{ objectFit: fitCss(layer.payload.fit) }}
-              />
-            )}
-          </div>
-        ))}
+        {layers.map((layer) => {
+          const size = measureFor(layer)
+          const corners = normalizeCorners(layer.payload.corners)
+          const box = fitRect(size.w, size.h, stage.w, stage.h, layer.payload.fit)
+          return (
+            <div
+              key={layer.token}
+              className="output-layer"
+              style={{
+                opacity: layer.visible ? clamp(layer.payload.opacity, 0, 1) : 0,
+                transition: `opacity ${layer.fade}s ease`
+              }}
+            >
+              {box.w > 0 && (
+                <div
+                  className="output-box"
+                  style={{
+                    left: box.x,
+                    top: box.y,
+                    width: box.w,
+                    height: box.h,
+                    transform: `translate(${layer.payload.offsetX ?? 0}%, ${
+                      layer.payload.offsetY ?? 0
+                    }%) scale(${layer.payload.scale > 0 ? layer.payload.scale : 1}) rotate(${
+                      layer.payload.rotation ?? 0
+                    }deg)`
+                  }}
+                >
+                  <div
+                    className="output-warp"
+                    style={{ transform: quadTransform(box.w, box.h, corners) }}
+                  >
+                    {layer.payload.kind === 'camera' ? (
+                      <CameraFeed
+                        payload={layer.payload}
+                        onRegister={(element) => {
+                          if (element) videoRefs.current.set(layer.id, element)
+                          else videoRefs.current.delete(layer.id)
+                        }}
+                        onSize={(width, height) => rememberSize(layer.id, width, height)}
+                      />
+                    ) : layer.payload.kind === 'video' ? (
+                      <video
+                        ref={(element) => {
+                          if (element) videoRefs.current.set(layer.id, element)
+                          else videoRefs.current.delete(layer.id)
+                        }}
+                        className="output-media"
+                        src={layer.payload.url}
+                        autoPlay
+                        playsInline
+                        onLoadedMetadata={(event) => {
+                          const video = event.currentTarget
+                          rememberSize(layer.id, video.videoWidth, video.videoHeight)
+                          applySegment(video, layer.payload)
+                        }}
+                        onTimeUpdate={(event) => {
+                          const video = event.currentTarget
+                          const { startTime, endTime, loop } = layer.payload
+                          if (endTime > startTime && video.currentTime >= endTime - 0.02) {
+                            if (loop) video.currentTime = startTime
+                            else video.pause()
+                          }
+                        }}
+                        onEnded={(event) => {
+                          if (layer.payload.loop) {
+                            event.currentTarget.currentTime = layer.payload.startTime
+                            void event.currentTarget.play().catch(() => undefined)
+                          }
+                        }}
+                      />
+                    ) : (
+                      <img
+                        className="output-media"
+                        src={layer.payload.url}
+                        alt=""
+                        onLoad={(event) =>
+                          rememberSize(
+                            layer.id,
+                            event.currentTarget.naturalWidth,
+                            event.currentTarget.naturalHeight
+                          )
+                        }
+                      />
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        })}
       </div>
 
-      {(grid || layers.some((layer) => layer.payload.testPattern)) && (
+      {grid && (
         <div className="output-grid" aria-hidden>
           <svg viewBox="0 0 100 100" preserveAspectRatio="none">
             <defs>
@@ -253,6 +328,46 @@ export default function OutputView(): JSX.Element {
         </div>
       )}
 
+      {stage.w > 0 && mappedLayers.length > 0 && (
+        <svg
+          className="output-quads"
+          viewBox={`0 0 ${stage.w} ${stage.h}`}
+          preserveAspectRatio="none"
+          aria-hidden
+        >
+          {mappedLayers.map((layer) => {
+            const size = measureFor(layer)
+            const corners = normalizeCorners(layer.payload.corners)
+            const box = fitRect(size.w, size.h, stage.w, stage.h, layer.payload.fit)
+            if (box.w <= 0) return null
+            const points = cornersToSurface(corners, box, {
+              scale: layer.payload.scale > 0 ? layer.payload.scale : 1,
+              offsetX: layer.payload.offsetX ?? 0,
+              offsetY: layer.payload.offsetY ?? 0,
+              rotation: layer.payload.rotation ?? 0
+            })
+            return (
+              <g key={layer.token}>
+                <polygon
+                  className="output-quad"
+                  points={points.map((point) => `${point.x},${point.y}`).join(' ')}
+                />
+                {quadMesh(points, 4).map(([from, to], index) => (
+                  <line
+                    key={index}
+                    className="output-quad-line"
+                    x1={from.x}
+                    y1={from.y}
+                    x2={to.x}
+                    y2={to.y}
+                  />
+                ))}
+              </g>
+            )
+          })}
+        </svg>
+      )}
+
       {layers.length === 0 && (
         <div className="output-idle">
           <div className="output-logo">
@@ -268,7 +383,9 @@ export default function OutputView(): JSX.Element {
             </svg>
           </div>
           <div className="output-label">Salida ShowCue</div>
-          <div className="output-hint">Doble clic para pantalla completa · G para la rejilla de ajuste</div>
+          <div className="output-hint">
+            Doble clic para pantalla completa · G en la ventana principal para la rejilla de ajuste
+          </div>
         </div>
       )}
     </div>

@@ -100,6 +100,7 @@ const webApi: ShowCueApi = {
     }
   ],
   ensureOutput: async () => noop(),
+  toggleOutputPattern: async () => false,
   importFixtures: async () => [],
   listFixtures: async () => [],
   removeFixture: async () => [],

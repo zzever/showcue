@@ -1,5 +1,18 @@
-import type { AppSettings, AudioCue, AudioEq, Cue, CueType, FitMode, MediaFile, ShowFile } from '@shared/types'
+import type {
+  AppSettings,
+  AudioCue,
+  AudioEq,
+  Cue,
+  CueType,
+  DmxChannel,
+  FitMode,
+  MediaFile,
+  ShowFile,
+  VideoCue,
+  VideoReference
+} from '@shared/types'
 import { nextCueNumber } from './format'
+import { defaultCorners, normalizeCorners } from './geometry'
 
 const uid = (): string =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -32,6 +45,23 @@ export const NEUTRAL_FRAME = {
   offsetX: 0,
   offsetY: 0,
   rotation: 0
+}
+
+/** Encuadre recordado válido o undefined si está incompleto. */
+function normalizeReference(value: unknown): VideoReference | undefined {
+  const raw = value as Partial<VideoReference> | undefined
+  if (!raw || typeof raw.url !== 'string' || !raw.url) return undefined
+  return {
+    url: raw.url,
+    corners: normalizeCorners(raw.corners),
+    fit: (['contain', 'cover', 'stretch', 'none'].includes(String(raw.fit))
+      ? raw.fit
+      : NEUTRAL_FRAME.fit) as FitMode,
+    scale: typeof raw.scale === 'number' && raw.scale > 0 ? raw.scale : 1,
+    offsetX: num(raw.offsetX, 0),
+    offsetY: num(raw.offsetY, 0),
+    rotation: num(raw.rotation, 0)
+  }
 }
 
 const num = (value: unknown, fallback: number): number =>
@@ -84,8 +114,10 @@ export function normalizeCue(cue: Cue): Cue {
       offsetX: num(base.offsetX, NEUTRAL_FRAME.offsetX),
       offsetY: num(base.offsetY, NEUTRAL_FRAME.offsetY),
       rotation: num(base.rotation, NEUTRAL_FRAME.rotation),
-      testPattern: base.testPattern === true
-    }
+      testPattern: base.testPattern === true,
+      corners: normalizeCorners(base.corners),
+      reference: normalizeReference(base.reference)
+    } as VideoCue
   }
   if (cue.type === 'random') {
     return {
@@ -111,11 +143,25 @@ export function normalizeCue(cue: Cue): Cue {
     }
   }
   if (cue.type === 'dmx') {
+    const patchIds = Array.isArray(base.patchIds)
+      ? (base.patchIds as unknown[]).filter((id): id is string => typeof id === 'string')
+      : typeof base.patchId === 'string' && base.patchId
+        ? [base.patchId]
+        : []
+    const channels = Array.isArray(base.channels)
+      ? (cue.channels as DmxChannel[]).map((channel) => ({
+          ...channel,
+          patchId: typeof (channel as { patchId?: unknown }).patchId === 'string'
+            ? (channel as { patchId?: string }).patchId
+            : undefined
+        }))
+      : []
     return {
       ...cue,
       ...common,
-      patchId: typeof base.patchId === 'string' ? base.patchId : '',
-      channels: Array.isArray(base.channels) ? cue.channels : []
+      patchId: patchIds[0] ?? (typeof base.patchId === 'string' ? base.patchId : ''),
+      patchIds,
+      channels
     }
   }
   return { ...cue, ...common }
@@ -198,7 +244,8 @@ export function createCue(
         loop: false,
         opacity: 1,
         ...NEUTRAL_FRAME,
-        testPattern: false
+        testPattern: false,
+        corners: defaultCorners()
       }
     case 'group':
       return { ...base, type: 'group', members: [] }
@@ -220,6 +267,7 @@ export function createCue(
         channels: [],
         fade: 0,
         patchId: '',
+        patchIds: [],
         startAddress: 1
       }
     case 'timeline':

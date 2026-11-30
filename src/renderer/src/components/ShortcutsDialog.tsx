@@ -19,7 +19,8 @@ const SHORTCUTS: { keys: string[]; action: string }[] = [
   { keys: ['Ctrl', 'D'], action: 'Duplicar el cue seleccionado' },
   { keys: ['Ctrl', '4'], action: 'Añadir un cue DMX' },
   { keys: ['Ctrl', 'Shift', 'O'], action: 'Abrir la ventana de salida' },
-  { keys: ['F11'], action: 'Pantalla completa de la salida' }
+  { keys: ['F11'], action: 'Pantalla completa de la salida' },
+  { keys: ['G'], action: 'Rejilla de ajuste en las salidas abiertas' }
 ]
 
 export default function ShortcutsDialog(): JSX.Element {

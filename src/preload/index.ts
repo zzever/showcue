@@ -31,6 +31,7 @@ const api: ShowCueApi = {
 
   listDisplays: (): Promise<DisplayInfo[]> => ipcRenderer.invoke('output:displays'),
   ensureOutput: (displayId?: string): Promise<void> => ipcRenderer.invoke('output:ensure', displayId),
+  toggleOutputPattern: (): Promise<boolean> => ipcRenderer.invoke('output:toggle-pattern'),
   importFixtures: (): Promise<FixtureProfile[]> => ipcRenderer.invoke('fixtures:import'),
   listFixtures: (): Promise<FixtureProfile[]> => ipcRenderer.invoke('fixtures:list'),
   removeFixture: (id: string): Promise<FixtureProfile[]> =>

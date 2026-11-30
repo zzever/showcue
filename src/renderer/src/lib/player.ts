@@ -3,6 +3,7 @@ import { api } from './bridge'
 import { loadBuffer, outputBus } from './audio'
 import { clamp, cueByIdMap, cueDuration } from './format'
 import { mediaUrl } from './media'
+import { normalizeCorners } from './geometry'
 
 function rampGain(
   param: AudioParam,
@@ -717,7 +718,8 @@ export class Player {
         offsetX: Number.isFinite(cue.offsetX) ? cue.offsetX : 0,
         offsetY: Number.isFinite(cue.offsetY) ? cue.offsetY : 0,
         rotation: Number.isFinite(cue.rotation) ? cue.rotation : 0,
-        testPattern: cue.testPattern === true
+        testPattern: cue.testPattern === true,
+        corners: normalizeCorners(cue.corners)
       }
     })
 
@@ -797,7 +799,8 @@ export class Player {
         offsetX: Number.isFinite(cue.offsetX) ? cue.offsetX : 0,
         offsetY: Number.isFinite(cue.offsetY) ? cue.offsetY : 0,
         rotation: Number.isFinite(cue.rotation) ? cue.rotation : 0,
-        testPattern: cue.testPattern === true
+        testPattern: cue.testPattern === true,
+        corners: normalizeCorners(cue.corners)
       }
     })
 
