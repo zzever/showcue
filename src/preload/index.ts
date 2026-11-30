@@ -7,6 +7,7 @@ import type {
   MediaFile,
   OscTrigger,
   OutputEvent,
+  OutputKeyEvent,
   RdmDevice,
   ShowCueApi,
   ShowFile,
@@ -31,6 +32,14 @@ const api: ShowCueApi = {
 
   listDisplays: (): Promise<DisplayInfo[]> => ipcRenderer.invoke('output:displays'),
   ensureOutput: (displayId?: string): Promise<void> => ipcRenderer.invoke('output:ensure', displayId),
+  closeOutput: (): Promise<void> => ipcRenderer.invoke('output:close'),
+  forwardOutputKey: (event: OutputKeyEvent): Promise<void> =>
+    ipcRenderer.invoke('output:key', event),
+  onOutputKey: (cb: (event: OutputKeyEvent) => void): (() => void) => {
+    const listener = (_e: unknown, event: OutputKeyEvent): void => cb(event)
+    ipcRenderer.on('output:key', listener)
+    return () => ipcRenderer.removeListener('output:key', listener)
+  },
   toggleOutputPattern: (): Promise<boolean> => ipcRenderer.invoke('output:toggle-pattern'),
   importFixtures: (): Promise<FixtureProfile[]> => ipcRenderer.invoke('fixtures:import'),
   listFixtures: (): Promise<FixtureProfile[]> => ipcRenderer.invoke('fixtures:list'),

@@ -14,6 +14,7 @@ interface Props {
   onOpen: () => void
   onSave: () => void
   onOpenOutput: () => void
+  onCloseOutput: () => void
   runningCount: number
   standby: Cue | undefined
   hotkeysEnabled: boolean
@@ -54,6 +55,7 @@ export default function TopBar({
   onOpen,
   onSave,
   onOpenOutput,
+  onCloseOutput,
   runningCount,
   standby,
   hotkeysEnabled,
@@ -175,11 +177,16 @@ export default function TopBar({
 
         <button
           className={`btn ${outputOpen ? 'btn-live' : ''}`}
-          onClick={onOpenOutput}
-          title="Ventana de salida de video (Ctrl+Shift+O)"
+          onClick={outputOpen ? onCloseOutput : onOpenOutput}
+          title={
+            outputOpen
+              ? 'Cerrar la ventana de salida (Ctrl+Shift+O)'
+              : 'Abrir la ventana de salida de video (Ctrl+Shift+O)'
+          }
+          aria-pressed={outputOpen}
         >
           <span className={`live-dot ${outputOpen ? 'on' : ''}`} />
-          Salida
+          {outputOpen ? 'Cerrar salida' : 'Salida'}
         </button>
 
         <button

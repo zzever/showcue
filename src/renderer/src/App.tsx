@@ -361,6 +361,17 @@ export default function App(): JSX.Element {
     getStore().setOutputOpen(true)
   }, [])
 
+  const closeOutput = useCallback(() => {
+    void api.closeOutput()
+    getStore().setOutputOpen(false)
+  }, [])
+
+  /** Abre la salida si está cerrada y la cierra si ya está abierta. */
+  const toggleOutput = useCallback(() => {
+    if (getStore().outputOpen) closeOutput()
+    else openOutput()
+  }, [closeOutput, openOutput])
+
   const toggleFullscreen = useCallback(() => {
     void api.toggleOutputFullscreen()
   }, [])
@@ -541,7 +552,7 @@ export default function App(): JSX.Element {
           if (state.selectedId) state.removeCue(state.selectedId)
           break
         case 'output':
-          openOutput()
+          toggleOutput()
           break
         case 'output-fullscreen':
           toggleFullscreen()
@@ -551,10 +562,29 @@ export default function App(): JSX.Element {
           break
       }
     })
-  }, [openOutput, toggleFullscreen])
+  }, [toggleOutput, toggleFullscreen])
 
   useEffect(() => {
     return api.onOutputClosed(() => getStore().setOutputOpen(false))
+  }, [])
+
+  // Si el foco está en una ventana de salida, sus teclas llegan aquí y se
+  // tratan como si se hubieran pulsado en la principal.
+  useEffect(() => {
+    return api.onOutputKey((event) => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: event.key,
+          code: event.code,
+          shiftKey: event.shift,
+          ctrlKey: event.control,
+          altKey: event.alt,
+          metaKey: event.meta,
+          repeat: event.repeat,
+          cancelable: true
+        })
+      )
+    })
   }, [])
 
   // --------------------------------------------------------------- arrastrar/soltar
@@ -608,7 +638,8 @@ export default function App(): JSX.Element {
         onNew={newShow}
         onOpen={openShow}
         onSave={saveNow}
-        onOpenOutput={openOutput}
+        onOpenOutput={toggleOutput}
+        onCloseOutput={closeOutput}
         runningCount={runningCount}
         standby={standby}
         hotkeysEnabled={hotkeysEnabled}

@@ -201,8 +201,25 @@ export default function OutputView(): JSX.Element {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') void api.outputFullscreen(false)
-      if (event.key.toLowerCase() === 'g') setGrid((value) => !value)
+      // Escape sale de pantalla completa sin disparar el pánico del show.
+      if (event.key === 'Escape') {
+        void api.outputFullscreen(false)
+        return
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      // El resto de teclas se tratan en la ventana principal: GO, flechas,
+      // pánico, rejilla (G) y atajos de cue siguen funcionando con la salida
+      // enfocada.
+      event.preventDefault()
+      void api.forwardOutputKey({
+        key: event.key,
+        code: event.code,
+        shift: event.shiftKey,
+        control: event.ctrlKey,
+        alt: event.altKey,
+        meta: event.metaKey,
+        repeat: event.repeat
+      })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -384,7 +401,7 @@ export default function OutputView(): JSX.Element {
           </div>
           <div className="output-label">Salida ShowCue</div>
           <div className="output-hint">
-            Doble clic para pantalla completa · G en la ventana principal para la rejilla de ajuste
+            Doble clic para pantalla completa · G para la rejilla de ajuste
           </div>
         </div>
       )}

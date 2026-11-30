@@ -430,6 +430,16 @@ export type OutputEvent =
   /** Enciende o apaga la rejilla de ajuste de una salida, sin ejecutar ningún cue. */
   | { type: 'pattern'; displayId: string; on: boolean }
 
+export interface OutputKeyEvent {
+  key: string
+  code: string
+  shift: boolean
+  control: boolean
+  alt: boolean
+  meta: boolean
+  repeat: boolean
+}
+
 export interface ShowCueApi {
   platform: string
   version: string
@@ -446,6 +456,12 @@ export interface ShowCueApi {
   listDisplays(): Promise<DisplayInfo[]>
   /** Abre (o enfoca) la ventana de salida de una pantalla concreta. */
   ensureOutput(displayId?: string): Promise<void>
+  /** Cierra todas las ventanas de salida. */
+  closeOutput(): Promise<void>
+  /** Envía a la ventana principal una tecla pulsada en una salida. */
+  forwardOutputKey(event: OutputKeyEvent): Promise<void>
+  /** Teclas reenviadas desde una salida con el foco. */
+  onOutputKey(cb: (event: OutputKeyEvent) => void): () => void
   /** Rejilla de ajuste en las salidas abiertas; devuelve el estado resultante. */
   toggleOutputPattern(): Promise<boolean>
   /** Importa perfiles .gdtf o librerías .json y devuelve la librería completa. */

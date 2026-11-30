@@ -32,6 +32,7 @@ import type {
   MediaFile,
   OscTrigger,
   OutputEvent,
+  OutputKeyEvent,
   RdmDevice,
   ShowFile,
   StartupData
@@ -641,6 +642,9 @@ function createMainWindow(): void {
   })
 
   mainWindow.once('ready-to-show', () => mainWindow?.show())
+  // Al cerrar la ventana principal se cierran las salidas: si no, el proceso
+  // sigue vivo con una ventana de proyección y la app parece colgada.
+  mainWindow.on('close', () => closeAllOutputWindows())
   mainWindow.on('closed', () => {
     mainWindow = null
   })
@@ -682,6 +686,7 @@ function createOutputWindow(displayId: string): BrowserWindow {
   const key = outputKey(displayId)
   const existing = outputWindows.get(key)
   if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore()
     existing.showInactive()
     restoreMainFocus()
     return existing
@@ -693,9 +698,10 @@ function createOutputWindow(displayId: string): BrowserWindow {
     minWidth: 320,
     minHeight: 240,
     show: false,
-    // La salida es una superficie de proyección: nunca debe quitarle el foco a
-    // la ventana principal, o los atajos (GO, flechas, pánico) dejan de llegar.
-    focusable: false,
+    // La salida se abre sin robar el foco (showInactive) pero puede moverse,
+    // redimensionarse y cerrarse con su propia ventana. Las teclas se reenvían
+    // a la principal, así los atajos (GO, flechas, pánico) siguen llegando.
+    focusable: true,
     backgroundColor: '#000000',
     title: 'ShowCue — Salida',
     autoHideMenuBar: true,
@@ -712,6 +718,7 @@ function createOutputWindow(displayId: string): BrowserWindow {
     win.showInactive()
     restoreMainFocus()
   })
+
   win.webContents.on('did-finish-load', () => {
     for (const layer of outputLayers.values()) {
       if (outputKey(layer.payload.displayId) === key) win.webContents.send('output:event', layer)
@@ -726,7 +733,10 @@ function createOutputWindow(displayId: string): BrowserWindow {
       cueDisplay.delete(cueId)
       outputLayers.delete(cueId)
     }
-    if (outputWindows.size === 0) mainWindow?.webContents.send('output:closed')
+    const main = mainWindow
+    if (outputWindows.size === 0 && main && !main.isDestroyed()) {
+      main.webContents.send('output:closed')
+    }
   })
 
   loadRenderer(win, 'output')
@@ -753,8 +763,19 @@ function sendToOutput(ev: OutputEvent): void {
     return
   }
   const wc = win.webContents
+  if (wc.isDestroyed()) return
   if (wc.isLoading()) wc.once('did-finish-load', () => wc.send('output:event', ev))
   else wc.send('output:event', ev)
+}
+
+/** Cierra todas las ventanas de salida (al salir o al cerrar la principal). */
+function closeAllOutputWindows(): void {
+  for (const win of [...outputWindows.values()]) {
+    if (win.isDestroyed()) continue
+    win.destroy()
+  }
+  outputWindows.clear()
+  outputPatterns.clear()
 }
 
 /** Devuelve el foco del teclado a la ventana principal si lo tenía una salida. */
@@ -1084,13 +1105,24 @@ function registerIpc(): void {
   ipcMain.handle('output:toggle-pattern', async (): Promise<boolean> => {
     let on = false
     for (const [key, win] of outputWindows) {
-      if (win.isDestroyed()) continue
+      if (win.isDestroyed() || win.webContents.isDestroyed()) continue
       const next = !(outputPatterns.get(key) ?? false)
       outputPatterns.set(key, next)
       win.webContents.send('output:event', { type: 'pattern', displayId: key, on: next })
       on = next
     }
     return on
+  })
+
+  ipcMain.handle('output:close', async () => {
+    closeAllOutputWindows()
+  })
+
+  /** Una salida con el foco reenvía sus teclas a la ventana principal. */
+  ipcMain.handle('output:key', async (_e, key: OutputKeyEvent) => {
+    const main = mainWindow
+    if (!main || main.isDestroyed()) return
+    main.webContents.send('output:key', key)
   })
 
   ipcMain.handle('output:event', async (_e, ev: OutputEvent) => {
@@ -1197,6 +1229,10 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
   })
+})
+
+app.on('before-quit', () => {
+  closeAllOutputWindows()
 })
 
 app.on('window-all-closed', () => {
